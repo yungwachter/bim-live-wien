@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bim Live Wien</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: a calm, exact control-room view of Vienna's trams at night; precise, not flashy.
+IDEA: the Leitstelle wall map: a dark city model where every Bim glides along its track in real timetable time.
+PICTURE: full-bleed 3D model of Vienna (water, parks, streets, inner-city buildings) with red trams moving on lit tracks.
+COLOUR and TYPE: night slate #0d1416 ground, Wiener Linien red #e3000f trams, warm stop-light amber #ffc24a for halts; Inter Tight + Inter.
+LAYOUT: map is the page; a floating header card top-left, line chips, and a detail sheet right (bottom sheet on phones).
+*/
+:root{color-scheme:light dark;--bg:light-dark(#eef1ee,#0d1416);--card:light-dark(rgba(255,255,255,.92),rgba(16,24,27,.9));--ink:light-dark(#11181a,#e9efed);--mute:light-dark(#5b6766,#8fa09d);--line:light-dark(#d7dddb,#24343a);--red:#e3000f;--amber:#ffb020;--chip:light-dark(#f3f5f4,#17252a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;inset:0}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none}
+.card{background:var(--card);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.18)}
+#head{position:fixed;left:12px;top:12px;width:min(380px,calc(100vw - 24px));padding:14px 14px 10px;z-index:5}
+h1{font:800 24px/1.05 "Inter Tight",Inter,sans-serif;margin:0;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
+h1 .dot{width:10px;height:10px;border-radius:50%;background:var(--red);box-shadow:0 0 0 4px rgba(227,0,15,.25);animation:pulse 2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 8px rgba(227,0,15,0)}}
+@media(prefers-reduced-motion:reduce){h1 .dot{animation:none}}
+.sub{color:var(--mute);font-size:13px;margin:4px 0 10px}
+.stats{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap}
+.big{font:700 30px/1 "Inter Tight",sans-serif;font-variant-numeric:tabular-nums}
+.lbl{font-size:12px;color:var(--mute)}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px}
+button,.btn{font:600 13px Inter,sans-serif;color:var(--ink);background:var(--chip);border:1px solid var(--line);border-radius:10px;min-height:36px;padding:0 12px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#search{width:100%;font:16px Inter,sans-serif;color:var(--ink);background:var(--chip);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-top:10px}
+#results{list-style:none;margin:6px 0 0;padding:0;max-height:220px;overflow:auto}
+#results li button{width:100%;text-align:left;border:0;background:none;border-radius:8px;min-height:40px;font-weight:500}
+#results li button:hover{background:var(--chip)}
+#lines .btn{flex:none}
+#lines{display:flex;gap:6px;overflow-x:auto;padding:2px 0 4px;margin-top:10px;scrollbar-width:thin}
+.ln{flex:none;min-width:38px;height:30px;padding:0 8px;border-radius:7px;background:var(--red);color:#fff;border:2px solid transparent;font:700 14px "Inter Tight",sans-serif}
+.ln.off{opacity:.35}
+.ln[aria-pressed=true]{border-color:var(--ink);background:var(--red);color:#fff}
+.badge{display:inline-grid;place-items:center;min-width:34px;height:24px;padding:0 6px;border-radius:6px;background:var(--red);color:#fff;font:700 13px "Inter Tight",sans-serif}
+#mapdlg{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:10px;display:grid;gap:8px}
+#mapdlg[hidden]{display:none}
+#mapdlg fieldset{border:0;padding:0;margin:0;display:grid;gap:6px}#mapdlg legend{font-weight:600;margin-bottom:4px}
+#mapdlg label{display:flex;gap:8px;align-items:center}
+#gkey{font:16px Inter,sans-serif;color:var(--ink);background:var(--chip);border:1px solid var(--line);border-radius:10px;padding:9px 12px;width:100%}
+#attr{position:fixed;left:12px;bottom:12px;z-index:4;max-width:60vw;padding:4px 8px;font-size:11px;color:var(--ink)}
+#attr[hidden]{display:none}
+#note{font-size:12px;color:var(--mute);margin-top:8px}
+#note b{color:var(--amber);font-weight:600}
+#panel{position:fixed;right:12px;top:12px;bottom:12px;width:min(380px,calc(100vw - 24px));z-index:6;display:none;flex-direction:column;overflow:hidden}
+#panel.open{display:flex}
+#panel header{padding:14px 14px 10px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:flex-start}
+#panel header .t{flex:1}
+#panel h2{font:700 20px/1.15 "Inter Tight",sans-serif;margin:0}
+#panel .close{min-width:40px;padding:0;font-size:18px}
+#pbody{overflow:auto;padding:6px 14px 14px;flex:1}
+.stoplist{list-style:none;margin:0;padding:0;position:relative}
+.stoplist li{display:grid;grid-template-columns:18px 1fr auto;gap:10px;align-items:center;padding:7px 0;cursor:pointer}
+.stoplist li .pin{width:12px;height:12px;border-radius:50%;border:3px solid var(--red);background:var(--bg);margin-left:3px;position:relative;z-index:1}
+.stoplist li.past{opacity:.45}
+.stoplist li.here .pin{background:var(--amber);border-color:var(--amber)}
+.stoplist:before{content:"";position:absolute;left:8px;top:14px;bottom:14px;width:2px;background:var(--line)}
+.tm{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right;font-weight:600}
+.tm small{display:block;color:var(--mute);font-weight:500;font-size:12px}
+.dep{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.dep .to{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.status{margin:10px 0;padding:10px 12px;border-radius:10px;background:var(--chip);font-size:14px}
+.status b{font-weight:600}
+.muted{color:var(--mute);font-size:13px}
+#labels{position:fixed;inset:0;pointer-events:none;z-index:2}
+.sl{position:absolute;transform:translate(-50%,-140%);font:600 12px Inter,sans-serif;color:var(--ink);text-shadow:0 0 3px var(--bg),0 0 3px var(--bg),0 0 6px var(--bg);white-space:nowrap}
+.lm{font:700 13px "Inter Tight",sans-serif;color:var(--mute);letter-spacing:.02em}
+#load{position:fixed;inset:0;display:grid;place-items:center;z-index:9;background:var(--bg);text-align:center}
+#load .big{font-size:24px}
+#panel.open~#hint{display:none}
+#hint{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:4;padding:8px 12px;font-size:12px;color:var(--mute);white-space:nowrap}
+@media(max-width:700px){
+ #head{padding:10px 12px 8px}
+ h1{font-size:20px}.big{font-size:24px}.sub{display:none}
+ #panel{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:52vh}
+ #hint{display:none}
+ #more[hidden]{display:none}
+}
+</style>
+</head>
+<body>
+<div id="load"><div><div class="big">Bim Live Wien</div><p class="muted" id="loadmsg">Lade Fahrplan und Stadtmodell…</p></div></div>
+<div id="stage"></div>
+<div id="labels"></div>
+<section id="head" class="card">
+  <h1><span class="dot" aria-hidden="true"></span>Bim Live Wien</h1>
+  <p class="sub">Alle Wiener Straßenbahnen in 3D, Position laut aktuellem Fahrplan der Wiener Linien.</p>
+  <div class="stats">
+    <div><div class="big" id="clock">--:--</div><div class="lbl" id="date">&nbsp;</div></div>
+    <div><div class="big" id="count">0</div><div class="lbl">Züge unterwegs</div></div>
+    <div><div class="big" id="halt">0</div><div class="lbl">halten gerade</div></div>
+  </div>
+  <div class="row" role="group" aria-label="Zeitraffer">
+    <button id="now" type="button">Jetzt</button>
+    <button data-speed="1" aria-pressed="true" type="button">1×</button>
+    <button data-speed="10" aria-pressed="false" type="button">10×</button>
+    <button data-speed="60" aria-pressed="false" type="button">60×</button>
+    <button id="view" type="button" aria-pressed="true">3D</button>
+    <button id="toggle" type="button" aria-expanded="true">Weniger</button>
+    <button id="mapsrc" type="button">Karte</button>
+  </div>
+  <form id="mapdlg" hidden>
+    <fieldset><legend>Kartengrundlage</legend>
+      <label><input type="radio" name="src" value="google"> Google 3D (fotorealistisch)</label>
+      <label><input type="radio" name="src" value="model"> Stadtmodell (Daten Stadt Wien)</label>
+    </fieldset>
+    <label for="gkey" class="lbl">Google-Maps-API-Schlüssel (bleibt nur in diesem Browser gespeichert)</label>
+    <input id="gkey" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…">
+    <p class="lbl" id="gmsg">Schlüssel mit aktivierter „Map Tiles API“ aus der Google Cloud Console.</p>
+    <button type="submit">Übernehmen</button>
+  </form>
+  <div id="more">
+    <input id="search" type="search" placeholder="Haltestelle suchen, z. B. Schottentor" autocomplete="off" aria-label="Haltestelle suchen">
+    <ul id="results"></ul>
+    <div id="lines" role="group" aria-label="Linien filtern"></div>
+    <div class="lbl" style="margin-top:6px">Daten: Wiener Linien, Stadt Wien – data.wien.gv.at (CC BY 4.0)</div>
+    <div id="note">Positionen werden aus dem Soll-Fahrplan berechnet. <b>Verspätungen</b> sind nicht enthalten.</div>
+  </div>
+</section>
+<aside id="panel" class="card" aria-live="polite">
+  <header><div class="t" id="ptitle"></div><button class="close" id="pclose" type="button" aria-label="Schließen">×</button></header>
+  <div id="pbody"></div>
+</aside>
+<div id="hint" class="card">Ziehen: verschieben · Rechtsklick/zwei Finger: drehen · Rad/Pinch: zoomen · Antippen: Details</div>
+<div id="attr" class="card" hidden></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "bim-live-wien",
+  "version": "1.0.0",
+  "description": "3D-Live-Tracker der Wiener Straßenbahnen",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=iife --target=es2020 --outfile=app.js",
+    "serve": "python3 -m http.server 8000"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "3d-tiles-renderer": "^0.5.4",
+    "esbuild": "^0.28.2",
+    "three": "^0.186.1"
+  },
+  "private": true
+}
