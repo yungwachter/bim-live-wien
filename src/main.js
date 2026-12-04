@@ -411,29 +411,90 @@ function setSpeed(s) { simBase = simNow(); realBase = performance.now(); speed =
   });
 
   let ctx = null; // current time context
+  // ---------- realtime (Wiener Linien monitor via worker) ----------
+  const RT_URL = (CFG.realtimeUrl || '').trim().replace(/\/+$/, '');
+  const rt = { on: !!RT_URL, ok: false, err: false, t: 0, idx: new Map(), matched: 0 };
+  const LAT0 = 48.2085, LON0 = 16.3731, KX = 111320 * Math.cos(LAT0 * Math.PI / 180), KY = 110574;
+  const norm = (x) => x.toLowerCase().replace(/^wien\s+/, '').replace(/[^a-zäöüß0-9]+/g, ' ').trim();
+  function dayEpoch(dn) { // Unix seconds of Vienna midnight for day number dn (days since 1970-01-01)
+    const noon = dn * 86400000 + 43200000, off = vienna(noon).sec - 43200;
+    return dn * 86400 - off;
+  }
+  async function loadRT() {
+    if (!RT_URL || document.hidden) return;
+    try {
+      const r = await fetch(RT_URL + '/network', { cache: 'no-store' });
+      const d = await r.json();
+      if (!r.ok || d.error) throw new Error(d.error || r.status);
+      const idx = new Map();
+      for (const [, lon, lat, lines] of d.s) {
+        if (lon == null) continue;
+        const x = (lon - LON0) * KX, z = (LAT0 - lat) * KY;
+        for (const [line, towards, deps] of lines) for (const [plan, dl] of deps) {
+          if (dl == null) continue;
+          const k = line + '|' + plan; let a = idx.get(k); if (!a) idx.set(k, a = []);
+          a.push({ x, z, tw: norm(towards), dl });
+        }
+      }
+      Object.assign(rt, { ok: true, err: false, t: d.t, idx });
+      matchRT();
+    } catch (e) { rt.err = true; console.warn('Echtzeit:', e); }
+  }
+  // give every running trip the delay reported for one of its next stops
+  function matchRT() {
+    if (!rt.ok || !ctx) return;
+    const nowE = Date.now() / 1000; let n = 0;
+    for (const [dI, t, dn] of ctx.days) {
+      if (ctx.fake) continue;
+      const base = dayEpoch(dn);
+      for (const tr of trips) {
+        if (t < tr.s0 - 1200 || t > tr.s1 + 1800 || !svcOn[tr.svc](dI)) continue;
+        const p = tr.p, ln = T.lines[p.line], hd = norm(p.head), last = p.stops.length - 1;
+        let tried = 0;
+        for (let k = 0; k <= last && tried < 5; k++) {
+          const plan = base + tr.start + p.dep[k];
+          if (plan + (tr.delay || 0) < nowE - 90) continue;
+          tried++;
+          const c = rt.idx.get(ln + '|' + plan); if (!c) continue;
+          const [sx, sz] = [T.stops[p.stops[k]][1], T.stops[p.stops[k]][2]];
+          const hit = c.filter((o) => Math.hypot(o.x - sx, o.z - sz) < 160).sort((a, b) => (b.tw === hd) - (a.tw === hd) || (hd.includes(b.tw) || b.tw.includes(hd)) - (hd.includes(a.tw) || a.tw.includes(hd)))[0];
+          if (hit) { tr.delay = hit.dl; tr.rtAt = nowE; n++; break; }
+        }
+        if (tr.rtAt && nowE - tr.rtAt > 300) { tr.delay = 0; tr.rtAt = 0; }
+      }
+    }
+    rt.matched = n;
+  }
+  if (RT_URL) { setInterval(loadRT, 30000); setInterval(matchRT, 10000); document.addEventListener('visibilitychange', loadRT); }
+  let rtLive = false;
+  const fmtDelay = (d) => { const m = Math.round(d / 60); return m === 0 ? 'pünktlich' : (m > 0 ? '+' + m : '−' + -m) + ' min'; };
+  const delayCls = (d) => (d >= 300 ? 'late2' : d >= 120 ? 'late' : '');
+
   function timeCtx() {
     const v = vienna(simNow());
     const today = dayNum(v.y, v.m, v.d) - d0;
     const A = resolveDay(today), B = resolveDay(today - 1);
-    return { v, t: v.sec, days: [[A.i, v.sec], [B.i, v.sec + 86400]], fake: A.fake, wd: WD[new Date(Date.UTC(v.y, v.m - 1, v.d)).getUTCDay()] };
+    const dn = dayNum(v.y, v.m, v.d);
+    return { v, t: v.sec, days: [[A.i, v.sec, dn], [B.i, v.sec + 86400, dn - 1]], fake: A.fake, wd: WD[new Date(Date.UTC(v.y, v.m - 1, v.d)).getUTCDay()] };
   }
   const setHTML = (el, html) => { if (el._h !== html) { el._h = html; el.innerHTML = html; } };
   function renderPanel(scroll) {
     if (!sel) return;
     if (sel.type === 'tram') {
       const tr = sel.trip, p = tr.p, cur = curState.get(tr.id);
-      const off = cur ? cur.off : 0, t = ctx.t + off;
+      const off = cur ? cur.off : 0, t = ctx.t + off, D = rtLive && tr.rtAt ? tr.delay : 0;
       const st = cur && cur.s; const n = p.stops.length;
       setHTML(ptitle, `<h2><span class="badge">${esc(T.lines[p.line])}</span> → ${esc(p.head)}</h2><div class="muted">Fahrt ab ${esc(T.stops[p.stops[0]][0])} um ${hhmm(tr.start + p.dep[0])}</div>`);
       let status = 'Nicht im Einsatz.';
-      if (st) status = st.at != null ? `<b>Hält</b> bei ${esc(T.stops[p.stops[st.at]][0])}` : `<b>Fährt</b> zu ${esc(T.stops[p.stops[st.to]][0])}, an ${hhmm(tr.start + p.arr[st.to])}`;
+      if (st) status = st.at != null ? `<b>Hält</b> bei ${esc(T.stops[p.stops[st.at]][0])}` : `<b>Fährt</b> zu ${esc(T.stops[p.stops[st.to]][0])}, an ${hhmm(tr.start + p.arr[st.to] + D)}`;
+      const src = rtLive && tr.rtAt ? `<span class="dl ${delayCls(D)}">Echtzeit: ${fmtDelay(D)}</span>` : rt.ok ? 'Laut Fahrplan · für diesen Zug keine Echtzeitdaten' : 'Laut Fahrplan · keine Echtzeit-Verspätung';
       const nextI = st ? (st.at != null ? st.at : st.to) : n;
-      setHTML(pbody, `<div class="status">${status}<div class="muted">Laut Fahrplan · keine Echtzeit-Verspätung</div></div>
+      setHTML(pbody, `<div class="status">${status}<div class="muted">${src}</div></div>
         <div class="row" style="margin:0 0 8px"><button id="follow" type="button" aria-pressed="${follow}">${follow ? 'Folgt…' : 'Zug folgen'}</button><button id="showline" type="button">Linie ${esc(T.lines[p.line])} hervorheben</button></div>
         <ul class="stoplist">${p.stops.map((s, i) => {
-          const tt = tr.start + p.arr[i], mins = Math.round((tt - t) / 60);
+          const tt = tr.start + p.arr[i] + (i >= nextI ? D : 0), mins = Math.round((tt - t) / 60);
           const cls = i < nextI ? 'past' : (st && st.at === i ? 'here' : '');
-          return `<li class="${cls}" data-st="${stopSt[s]}"><span class="pin"></span><span>${esc(T.stops[s][0])}</span><span class="tm">${hhmm(tt)}${i >= nextI && mins >= 0 ? `<small>${mins === 0 ? 'jetzt' : 'in ' + mins + ' min'}</small>` : ''}</span></li>`;
+          return `<li class="${cls}" data-st="${stopSt[s]}"><span class="pin"></span><span>${esc(T.stops[s][0])}</span><span class="tm">${i >= nextI && Math.abs(D) >= 60 ? `<s class="muted">${hhmm(tt - D)}</s> ` : ''}${hhmm(tt)}${i >= nextI && mins >= 0 ? `<small>${mins === 0 ? 'jetzt' : 'in ' + mins + ' min'}</small>` : ''}</span></li>`;
         }).join('')}</ul>`);
       if (scroll) { const h = pbody.querySelector('li:not(.past)'); pbody.scrollTop = h ? Math.max(0, h.offsetTop - 120) : 0; }
     } else {
@@ -444,16 +505,16 @@ function setSpeed(s) { simBase = simNow(); realBase = performance.now(); speed =
           if (filter.size && !filter.has(p.line)) continue;
           for (const tr of tripsByPat[pi]) {
             if (!svcOn[tr.svc](dI)) continue;
-            const dt = tr.start + p.dep[k] - t;
-            if (dt >= -30 && dt < 5400) deps.push({ dt, tr, p });
+            const D = rtLive && tr.rtAt ? tr.delay : 0, dt = tr.start + p.dep[k] + D - t;
+            if (dt >= -30 && dt < 5400) deps.push({ dt, tr, p, D, live: rtLive && !!tr.rtAt });
           }
         }
       }
       deps.sort((a, b) => a.dt - b.dt);
       setHTML(ptitle, `<h2>${esc(s.name)}</h2><div class="row" style="margin-top:6px">${s.lines.map((l) => `<span class="badge">${esc(T.lines[l])}</span>`).join('')}</div>`);
-      setHTML(pbody, `<p class="muted" style="margin:8px 0 2px">Abfahrten in den nächsten 90 Minuten${filter.size ? ' (gefilterte Linien)' : ''}, laut Fahrplan</p>` + (deps.length ? deps.slice(0, 40).map((d) => {
+      setHTML(pbody, `<p class="muted" style="margin:8px 0 2px">Abfahrten in den nächsten 90 Minuten${filter.size ? ' (gefilterte Linien)' : ''}${rt.ok ? ', mit Echtzeit wo verfügbar' : ', laut Fahrplan'}</p>` + (deps.length ? deps.slice(0, 40).map((d) => {
         const m = Math.round(d.dt / 60);
-        return `<div class="dep" data-trip="${d.tr.id}"><span class="badge">${esc(T.lines[d.p.line])}</span><span class="to">${esc(d.p.head)}</span><span class="tm">${m <= 0 ? 'jetzt' : m + ' min'}<small>${hhmm(ctx.t + d.dt)}</small></span></div>`;
+        return `<div class="dep" data-trip="${d.tr.id}"><span class="badge">${esc(T.lines[d.p.line])}</span><span class="to">${esc(d.p.head)}</span><span class="tm">${m <= 0 ? 'jetzt' : m + ' min'}<small>${d.live ? `<span class="dl ${delayCls(d.D)}">${Math.abs(d.D) >= 60 ? fmtDelay(d.D) : 'live'}</span> ` : ''}${hhmm(ctx.t + d.dt)}</small></span></div>`;
       }).join('') : '<p class="muted">Derzeit keine Abfahrten laut Fahrplan.</p>'));
     }
   }
@@ -522,12 +583,14 @@ function setSpeed(s) { simBase = simNow(); realBase = performance.now(); speed =
     const scale = Math.min(7, Math.max(1, camDist / 700));
 
     // trams
-    let n = 0, halting = 0; curTramPos.clear(); curState.clear();
+    let n = 0, halting = 0, late = 0; rtLive = rt.ok && Math.abs(simNow() - Date.now()) < 120000; curTramPos.clear(); curState.clear();
     for (const [dI, t] of ctx.days) {
       for (const tr of trips) {
-        if (t < tr.s0 || t > tr.s1 || !svcOn[tr.svc](dI)) continue;
-        const s = tripState(tr, t); if (!s) continue;
+        const te = t - (rtLive && tr.rtAt ? tr.delay : 0);
+        if (te < tr.s0 || te > tr.s1 || !svcOn[tr.svc](dI)) continue;
+        const s = tripState(tr, te); if (!s) continue;
         const visible = !filter.size || filter.has(tr.p.line);
+        if (rtLive && tr.rtAt && tr.delay >= 180) late++;
         curState.set(tr.id, { s, off: t - ctx.t });
         if (!visible || n >= MAXT) continue;
         const [x, z, hd] = onShape(tr.p.shape, s.dist);
@@ -584,13 +647,19 @@ function setSpeed(s) { simBase = simNow(); realBase = performance.now(); speed =
         attrEl.hidden = false; attrEl.textContent = 'Google' + (a ? ' · ' + a : '');
         $('hint')?.remove();
       }
-      $('count').textContent = curState.size; $('halt').textContent = halting;
-      $('note').innerHTML = ctx.fake
-        ? 'Für dieses Datum liegt kein Fahrplan vor – gezeigt wird ein Wochentag mit gleichem Fahrplan. <b>Verspätungen</b> sind nicht enthalten.'
-        : 'Positionen werden aus dem Soll-Fahrplan berechnet. <b>Verspätungen</b> sind nicht enthalten.';
+      $('count').textContent = curState.size;
+      if (rtLive) { $('halt').textContent = late; $('haltl').textContent = '≥ 3 min verspätet'; } else $('halt').textContent = halting;
+      const rtTxt = !rt.on ? '<b>Verspätungen</b> sind nicht enthalten (Echtzeit nicht eingerichtet).'
+        : rt.ok && !rtLive ? '<b>Echtzeit</b> pausiert, solange Zeitraffer oder eine andere Uhrzeit aktiv ist.'
+        : rt.ok ? `<b class="ok">Echtzeit aktiv</b>: ${rt.matched} Züge mit Verspätungsdaten, Stand ${hhmm(rt.t - dayEpoch(dayNum(ctx.v.y, ctx.v.m, ctx.v.d)))}${rt.err ? ' (Aktualisierung gestört)' : ''}.`
+          : rt.err ? '<b>Echtzeit</b> derzeit nicht erreichbar, Positionen laut Fahrplan.' : 'Echtzeit wird geladen…';
+      $('note').innerHTML = (ctx.fake
+        ? 'Für dieses Datum liegt kein Fahrplan vor – gezeigt wird ein Wochentag mit gleichem Fahrplan. '
+        : 'Positionen aus dem Fahrplan, ') + rtTxt;
       if (now - (renderPanel.last || 0) > 1000) { renderPanel.last = now; renderPanel(false); }
     }
   }
   $('load').remove();
   requestAnimationFrame(frame);
+  ctx = timeCtx(); loadRT();
 })().catch((e) => { $('loadmsg').textContent = 'Fehler beim Laden: ' + e.message; console.error(e); });

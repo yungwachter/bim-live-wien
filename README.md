@@ -6,7 +6,8 @@ Antippen zeigt die nächsten Halte eines Zuges bzw. die Abfahrten einer Halteste
 - **Kartengrundlage wählbar** (Knopf „Karte“):
   - **Google 3D**: fotorealistische 3D-Kacheln von Google. Braucht einen eigenen API-Schlüssel (siehe unten).
   - **Stadtmodell**: eigenes 3D-Modell aus den offenen Daten der Stadt Wien (Flächennutzung, Straßen, Gebäudehöhen). Funktioniert ohne Schlüssel.
-- **Alle 30 Straßenbahnlinien** der Wiener Linien, Position aus dem Soll-Fahrplan berechnet (keine Verspätungen).
+- **Alle 30 Straßenbahnlinien** der Wiener Linien, Position aus dem Fahrplan berechnet und – wenn eingerichtet –
+  um die **Echtzeit-Verspätung** der Wiener Linien verschoben (alle 30 Sekunden aktualisiert).
 - Haltestellensuche, Linienfilter, Zug folgen, Zeitraffer, 2D/3D, heller und dunkler Modus.
 
 ## Auf GitHub Pages veröffentlichen
@@ -33,6 +34,30 @@ Antippen zeigt die nächsten Halte eines Zuges bzw. die Abfahrten einer Halteste
 Google verlangt, dass Logo bzw. Quellenangaben sichtbar sind; die Seite zeigt die von Google gelieferten
 Quellenangaben unten links an.
 
+## Echtzeit-Verspätungen einrichten
+
+Die Echtzeit-Schnittstelle der Wiener Linien darf nicht direkt aus dem Browser einer fremden Seite
+abgefragt werden (kein CORS). Darum gibt es einen kleinen Vermittler, `worker/worker.js`, der kostenlos
+auf Cloudflare läuft. Er fragt alle ~880 Straßenbahn-Bahnsteige in 5 Sammelabfragen ab, speichert das Ergebnis
+30 Sekunden zwischen (alle Besucher teilen sich dieselbe Abfrage) und gibt es nur an deine Seite weiter.
+
+1. Kostenloses Konto auf <https://dash.cloudflare.com/sign-up> anlegen.
+2. **Workers & Pages → Create → Create Worker** (Vorlage „Hello World“), Name z. B. `bim-live-wien`, **Deploy**.
+3. **Edit code**, den gesamten Inhalt von [`worker/worker.js`](worker/worker.js) hineinkopieren, **Deploy**.
+4. Die Adresse des Workers kopieren, z. B. `https://bim-live-wien.<dein-name>.workers.dev`.
+   Test: `…workers.dev/network` im Browser öffnen, es sollte JSON erscheinen.
+5. In `config.js` bei `realtimeUrl` diese Adresse eintragen und committen.
+
+Die Seite zeigt dann „Echtzeit aktiv“, verschiebt die Züge um ihre Verspätung, zeigt in den Panels Ist-Zeiten
+(Soll-Zeit durchgestrichen) und zählt Züge mit mindestens 3 Minuten Verspätung.
+Erlaubte Seiten stehen oben im Worker in `ALLOWED_ORIGINS` (eingetragen: `https://yungwachter.github.io`).
+
+So funktioniert die Zuordnung: Die Wiener Linien liefern pro Bahnsteig Soll- und Ist-Abfahrtszeit je Linie.
+Die Seite sucht für jeden Zug unter seinen nächsten Halten die Abfahrt mit gleicher Linie und gleicher Soll-Zeit
+an einem Bahnsteig in der Nähe und übernimmt die Differenz als Verspätung. Im Zeitraffer ist die Echtzeit pausiert.
+
+Die Liste der Bahnsteige (RBL-Nummern) im Worker erzeugt `tools/build_rbl.py` neu, falls sich das Netz ändert.
+
 ## Daten
 
 | Datei | Inhalt | Quelle |
@@ -40,6 +65,7 @@ Quellenangaben unten links an.
 | `data/transit.json` | Fahrplan, Haltestellen, Gleisverläufe der Straßenbahnen | Wiener Linien GTFS (Open Data, CC BY 4.0) |
 | `data/map.json`, `data/buildings.json` | Flächennutzung, Straßen, Bezirke, Gebäude | Stadt Wien – data.wien.gv.at (CC BY 4.0) |
 | `data/terrain.json` | Geländehöhen-Raster (50 m) aus den 1-m-Höhenlinien | Stadt Wien – data.wien.gv.at (CC BY 4.0) |
+| Echtzeit (über Worker) | Soll-/Ist-Abfahrten aller Straßenbahn-Bahnsteige | Wiener Linien Echtzeitdaten (CC BY 4.0) |
 
 Der Fahrplan deckt nur den Zeitraum der jeweiligen GTFS-Veröffentlichung ab (aktuell bis 12.12.2026).
 Für Tage danach zeigt die Seite den Fahrplan eines gleichen Wochentags und weist darauf hin.
@@ -68,6 +94,6 @@ also `npm run build` ausführen und `app.js` mit committen.
 
 ## Grenzen
 
-- Keine Echtzeit: Die Positionen sind berechnet, nicht per GPS gemessen. Verspätungen und Ausfälle fehlen.
-- Die Wiener Linien veröffentlichen keine Fahrzeugpositionen; ihre Echtzeit-Abfahrten (`ogd_realtime/monitor`)
-  könnten später für Verspätungen an Haltestellen eingebaut werden.
+- Die Positionen sind berechnet, nicht per GPS gemessen: Die Wiener Linien veröffentlichen keine Fahrzeugpositionen.
+  Mit Echtzeit wird der Fahrplan um die gemeldete Verspätung verschoben, das ist meist auf wenige hundert Meter genau.
+- Ausfälle, Kurzführungen und Ersatzverkehr werden nicht angezeigt; Züge ohne Echtzeitdaten fahren laut Fahrplan.
