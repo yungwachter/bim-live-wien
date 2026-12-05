@@ -234,6 +234,7 @@ function setSpeed(s) { simBase = simNow(); realBase = performance.now(); speed =
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     mat.bld.side = THREE.DoubleSide;
     const bm = new THREE.Mesh(g, mat.bld); bm.renderOrder = 20; scene.add(bm);
+    return bm;
   }
   if (M) {
     const L = M.land || {};
@@ -243,7 +244,32 @@ function setSpeed(s) { simBase = simNow(); realBase = performance.now(); speed =
     const outl = (M.districts || []).map((d) => d.p.concat(d.p.slice(0, 2)));
     lineMesh(outl, mat.dist, -0.3);
   }
-  if (!GOOGLE) getJSON('data/buildings.json', () => {}).then(buildings).catch(() => {});
+  // ---- buildings: 1 km tiles, loaded around the view and dropped when far away ----
+  const bTiles = new Map(); // key -> {mesh|null, cx, cz}
+  let bIndex = null, bBusy = 0;
+  if (!GOOGLE) getJSON('data/b/index.json', () => {}).then((ix) => { bIndex = ix; }).catch(() => {});
+  function updateBuildings() {
+    if (!bIndex) return;
+    const T0 = bIndex.tile, tx = controls.target.x, tz = controls.target.z;
+    const d = camera.position.distanceTo(controls.target);
+    const R = d > 14000 ? 0 : Math.min(3600, Math.max(1300, d * 0.5));
+    const want = [];
+    for (const key of bIndex.tiles) {
+      const [ix, iz] = key.split('_').map(Number), cx = (ix + 0.5) * T0, cz = (iz + 0.5) * T0;
+      const dist = Math.hypot(cx - tx, cz - tz);
+      const have = bTiles.get(key);
+      if (dist < R + T0 * 0.7) { if (!have) want.push([dist, key, cx, cz]); }
+      else if (have && have.mesh && dist > R * 1.6 + T0 * 1.5) { scene.remove(have.mesh); have.mesh.geometry.dispose(); bTiles.delete(key); }
+    }
+    want.sort((a, b) => a[0] - b[0]);
+    for (const [, key, cx, cz] of want) {
+      if (bBusy >= 3) break;
+      const rec = { mesh: null, cx, cz }; bTiles.set(key, rec); bBusy++;
+      getJSON('data/b/' + key + '.json', () => {}).then((list) => {
+        if (bTiles.get(key) === rec) rec.mesh = buildings(list);
+      }).catch(() => bTiles.delete(key)).finally(() => { bBusy--; });
+    }
+  }
 
   // ---- tracks per line ----
   const lineTracks = T.lines.map(() => []);
@@ -619,6 +645,7 @@ function setSpeed(s) { simBase = simNow(); realBase = performance.now(); speed =
       const ty = gy(controls.target.x, controls.target.z), dy = (ty - controls.target.y) * 0.15;
       controls.target.y += dy; camera.position.y += dy;
     }
+    if (!GOOGLE && (frame.bt = (frame.bt || 0) + 1) % 20 === 0) updateBuildings();
     controls.update();
     if (tiles) { camera.updateMatrixWorld(); tiles.update(); calibrate(now); }
     renderer.render(scene, camera);
